@@ -590,6 +590,17 @@ const SHEET_WHOP_ACOMP = "Base vendas Acomp - Whop";  // upsell 1: Acompañamien
 // reembolso / forma de pagamento) e nada é contado em dobro.
 const SHEET_WHOP_AUTO = "Base vendas - Whop - automatizado";
 const WHOP_AUTOMACAO_ATIVA = true;
+// ── Abas do Whop lidas pela dash (26/11) ─────────────────────────────────
+// Todas são lidas, o formato de cada uma é detectado pelo cabeçalho:
+//   • webhook antigo  (type, data.id, data.status, data.paid_at… + coluna URL)
+//   • webhook novo    (… data.metadata.utm_campaign / utm_content / … sem URL)
+//   • export manual   (ID, Paid at, Sub status, Product ID…)
+// As vendas são juntadas pelo ID do pagamento (pay_…): cada pagamento conta UMA
+// vez; se uma cópia não tem UTM e outra tem, aproveita a UTM. Reembolsos
+// (refund.created) marcam o pagamento como reembolsado. Depois cada produto do
+// funil pega só o próprio Product ID — as abas têm vendas de outros produtos.
+// Ordem = prioridade dos dados quando o mesmo pagamento aparece em mais de uma.
+const WHOP_ABAS = [SHEET_WHOP_ACOMP, SHEET_WHOP, SHEET_WHOP_AUTO];
 
 // Nome do dashboard (usado nos títulos e nos resumos copiáveis)
 const FUNIL_NOME = "Dra Ana - B Ready";
@@ -1264,7 +1275,7 @@ function parseWhopExportRows(sheetJ){
       "Taxa da plataforma":"0",
       "Ad Id":adId,
       _src:"whop",platform:_plat,placement:_plac,
-      _orderDate:paidAt,
+      _orderDate:paidAt, _payId:id||("sem-id|"+(r["Email"]||"").toLowerCase().trim()+"|"+paidAt),
       offerCode:(r["Product ID"]||"").trim(),
     });
   }
@@ -1275,52 +1286,110 @@ function parseWhopExportRows(sheetJ){
 // Colunas: type, data.id, data.status, data.paid_at, data.total, data.currency,
 // data.customer_phone, data.product.id, data.product.title, data.user.email,
 // data.metadata.phone (e as equivalentes data.payment.*). Remove repetidos pelo ID.
+function _num(v){ return parseFloat(String(v==null?"":v).replace(/\s/g,"").replace(",","."))||0; }
+// UTMs quando não há coluna URL: colunas data.metadata.utm_* (webhook novo) ou
+// colunas soltas "utm_source=…" (webhook antigo) → monta um link para o whopUtm
+function _utmDeColunas(r){
+  const p=new URLSearchParams(); let tem=false;
+  for(const k of ["utm_source","utm_medium","utm_campaign","utm_term","utm_content","xcod"]){
+    const v=String(r["data.metadata."+k]||"").trim(); if(v){ p.set(k,v); tem=true; }
+  }
+  if(tem) return "https://x/?"+p.toString();
+  const partes=[];
+  for(const k in r){ const v=String(r[k]||"").trim(); if(/^(utm_[a-z]+|xcod)=/i.test(v)) partes.push(v); }
+  return partes.length?"https://x/?"+partes.join("&"):"";
+}
+function _utmDaLinha(r){
+  let u=whopUtm(r["URL"]||r["url"]||"");
+  if(!u.adId&&!u.page&&!u.campName){ const c=_utmDeColunas(r); if(c) u=whopUtm(c); }
+  return u;
+}
+// Webhook do Whop (formato antigo e novo). Devolve {rows, refunds}.
 function parseWhopWebhookRows(sheetJ){
-  const out=[], seen=new Set();
-  for(const r of parseSheetFirstWins(sheetJ)){
-    const tipo=(r["type"]||"").toLowerCase().trim();
+  const out=[], refunds=[];
+  for(const r0 of parseSheetFirstWins(sheetJ)){
+    let r=r0;
+    // Linhas gravadas deslocadas em 19/11 (cabeçalho trocado): data.id="paid" e
+    // data.status = data/hora → realinha (essas linhas não têm o ID do pagamento)
+    if(String(r0["data.id"]||"").trim()==="paid" && /^\d{4}-\d\d-\d\dT/.test(r0["data.status"]||"")){
+      r={...r0,"data.id":"","data.status":"paid","data.paid_at":r0["data.status"],"data.total":r0["data.paid_at"],
+         "data.currency":r0["data.created_at"],"data.product.id":r0["data.total"],"data.product.title":r0["data.currency"],
+         "data.user.email":r0["data.amount"],"data.amount":""};
+    }
+    const tipo=String(r["type"]||"").toLowerCase().trim();
+    const st=String(r["data.status"]||"").toLowerCase().trim();
+    if(tipo.startsWith("refund")){
+      // reembolso: data.payment.id = pagamento reembolsado; só conta se "succeeded"
+      const pid=String(r["data.payment.id"]||"").trim();
+      if(st==="succeeded"&&pid) refunds.push({id:String(r["data.id"]||"").trim()||pid, payId:pid,
+        valor:_num(r["data.amount"]), total:_num(r["data.payment.total"]), curr:String(r["data.currency"]||"USD").toUpperCase().trim()});
+      continue;
+    }
     if(tipo && tipo!=="payment.succeeded") continue;
-    const st=(r["data.status"]||"").toLowerCase().trim();
     if(st && st!=="paid") continue;
-    const id=(r["data.id"]||r["data.payment.id"]||"").trim();
-    if(id){ if(seen.has(id)) continue; seen.add(id); }
     const paidAt=r["data.paid_at"]||r["data.payment.paid_at"]||"";
     const ms=new Date(paidAt).getTime(); if(!ms||isNaN(ms)) continue;
     const d=new Date(ms+VENDAS_UTC_OFFSET_H*60*60*1000).toISOString().split("T")[0];
     if(d<"2020-01-01") continue;
-    const total=parseFloat(String(r["data.total"]||r["data.payment.total"]||r["data.amount"]||"0").replace(",","."))||0;
+    const total=_num(r["data.total"]||r["data.payment.total"]||r["data.amount"]);
     if(WHOP_IGNORAR_GRATIS && total<=0) continue;
-    const curr=(r["data.currency"]||"USD").toUpperCase().trim();
-    // xcod: procura em qualquer coluna que traga (quando a automação passar a enviar)
-    const _u=whopUtm(r["URL"]||r["url"]||"");
-    const adId=_u.adId, _plat=_u.platform, _plac=_u.placement;
+    const curr=String(r["data.currency"]||"USD").toUpperCase().trim();
+    const email=String(r["data.user.email"]||r["data.payment.user.email"]||"").toLowerCase().trim();
+    const id=String(r["data.id"]||r["data.payment.id"]||"").trim() || ("sem-id|"+email+"|"+paidAt);
+    const _u=_utmDaLinha(r);
     out.push({
       _utmCamp:_u.campName, _utmPage:_u.page,
-      "Email":(r["data.user.email"]||r["data.payment.user.email"]||"").toLowerCase().trim(),
+      "Email":email,
       "CPF Comprador":"",
-      "Telefone":(r["data.customer_phone"]||r["data.metadata.phone"]||r["data.payment.metadata.phone"]||"").replace(/\D/g,""),
+      "Telefone":String(r["data.customer_phone"]||r["data.metadata.phone"]||r["data.payment.metadata.phone"]||"").replace(/\D/g,""),
       "Nome":"",
       "Status da compra":"Paga",
       "Data da compra":d,
-      "Nome do produto":(r["data.product.title"]||"").trim(),
+      "Nome do produto":String(r["data.product.title"]||"").trim(),
       "Valor do produto":toUSD(total,curr).toFixed(2),
       "Taxa da plataforma":"0",
-      "Ad Id":adId,
-      _src:"whop_auto",platform:_plat,placement:_plac,
-      _orderDate:paidAt, _payId:id,
-      offerCode:(r["data.product.id"]||r["data.payment.product.id"]||"").trim(),
+      "Ad Id":_u.adId,
+      _src:"whop_webhook",platform:_u.platform,placement:_u.placement,
+      _orderDate:paidAt, _payId:id, _curr:curr,
+      offerCode:String(r["data.product.id"]||r["data.payment.product.id"]||"").trim(),
     });
   }
-  return out;
+  return {rows:out, refunds};
 }
-// IDs (pay_…) de TODAS as linhas das exportações manuais do Whop — inclusive as
-// que a dash descarta (free, falhou…) — para a automação nunca recontar.
-function whopIdsManuais(sheets){
-  const ids=new Set();
-  for(const j of sheets) for(const r of parseSheetFirstWins(j||{values:[]})){
-    const id=(r["ID"]||"").trim(); if(id) ids.add(id);
+// Detecta o formato da aba pelo cabeçalho
+function parseWhopAny(sheetJ){
+  const h=((sheetJ&&sheetJ.values&&sheetJ.values[0])||[]).map(x=>String(x||"").trim());
+  if(h.includes("data.id")||h.includes("type")) return parseWhopWebhookRows(sheetJ);
+  if(h.includes("ID")||h.includes("Sub status")) return {rows:parseWhopExportRows(sheetJ), refunds:[]};
+  return {rows:[], refunds:[]};
+}
+// Junta as abas do Whop pelo ID do pagamento e aplica os reembolsos
+function whopVendasUnificadas(abas){
+  const porId=new Map(), refunds=new Map(), log=[];
+  for(const {tab,j} of abas){
+    const {rows,refunds:rf}=parseWhopAny(j);
+    let novas=0, rep=0;
+    for(const r of rows){
+      const ex=porId.get(r._payId);
+      if(!ex){ porId.set(r._payId,r); novas++; continue; }
+      rep++;
+      if(!ex["Ad Id"]&&r["Ad Id"]) ex["Ad Id"]=r["Ad Id"];           // completa UTM que faltar
+      for(const f of ["_utmCamp","_utmPage","platform","placement"]) if(!ex[f]&&r[f]) ex[f]=r[f];
+    }
+    for(const f of rf) refunds.set(f.id,f);                            // reembolso repetido conta 1x
+    log.push(`${tab}: ${rows.length} pagamentos (${novas} novos, ${rep} repetidos), ${rf.length} reembolsos`);
   }
-  return ids;
+  let nRef=0;
+  const somaRef={};
+  for(const f of refunds.values()) (somaRef[f.payId]=somaRef[f.payId]||{valor:0,total:f.total,curr:f.curr}).valor+=f.valor;
+  for(const [pid,f] of Object.entries(somaRef)){
+    const v=porId.get(pid); if(!v) continue;
+    nRef++;
+    if(!f.total||f.valor>=f.total*0.99) v["Status da compra"]="Reembolsado";
+    else v["Valor do produto"]=Math.max(0,(parseFloat(v["Valor do produto"])||0)-toUSD(f.valor,v._curr||f.curr)).toFixed(2); // parcial
+  }
+  console.log("[whop] "+log.join(" | ")+` → ${porId.size} pagamentos únicos, ${nRef} reembolsados`);
+  return [...porId.values()];
 }
 
 // ── Load data ──────────────────────────────────────────────────────────────
@@ -1389,9 +1458,10 @@ async function loadData(force=false){
   const _empty={values:[]};
   const _fetchSafe=(tab,col,ps)=>fetchSheetPaged(tab,col,ps).catch(e=>{console.warn(`[sheets] Aba "${tab}" indisponível:`,e.message);return _empty;});
   // Meta + abas de vendas dos produtos ativos (cada aba buscada uma vez só)
-  const _salesTabs=[...new Set([...FUNIL_ATIVO.map(p=>p.sheet).filter(Boolean),
-    ...(WHOP_AUTOMACAO_ATIVA&&FUNIL_ATIVO.some(p=>p.plataforma==="whop")?[SHEET_WHOP_AUTO]:[])])];
-  const _platOf=t=>t===SHEET_WHOP_AUTO?"whop":(FUNIL_ATIVO.find(p=>p.sheet===t)||{}).plataforma||"hotmart";
+  const _temWhop=FUNIL_ATIVO.some(p=>p.plataforma==="whop");
+  const _salesTabs=[...new Set([...FUNIL_ATIVO.filter(p=>p.plataforma!=="whop").map(p=>p.sheet).filter(Boolean),
+    ...(_temWhop?WHOP_ABAS:[])])];
+  const _platOf=t=>WHOP_ABAS.includes(t)?"whop":"hotmart";
   const [mj, ..._salesJ] = await Promise.all([
     _fetchSafe(SHEET_META,"Z",5000),
     ..._salesTabs.map(t=>_fetchSafe(t,_platOf(t)==="whop"?"BZ":"Z",5000)),
@@ -1533,26 +1603,18 @@ async function loadData(force=false){
 
     // ── Vendas por produto (só as ofertas configuradas em FUNIL_PRODUTOS) ──
     const _parsedTabs={};
-    // Aba automatizada do Whop: lida uma vez; descarta o que já está nas manuais
-    const _autoWhop=(()=>{
-      if(!WHOP_AUTOMACAO_ATIVA||!salesByTab[SHEET_WHOP_AUTO]) return [];
-      const manuais=_salesTabs.filter(t=>t!==SHEET_WHOP_AUTO&&_platOf(t)==="whop").map(t=>salesByTab[t]);
-      const idsMan=whopIdsManuais(manuais);
-      const todas=parseWhopWebhookRows(salesByTab[SHEET_WHOP_AUTO]);
-      const novas=todas.filter(r=>!r._payId||!idsMan.has(r._payId));
-      console.log(`[whop auto] ${todas.length} pagamentos | ${todas.length-novas.length} já estavam nas exportações manuais | ${novas.length} novos`);
-      return novas;
-    })();
+    // Vendas Whop: todas as abas de WHOP_ABAS juntas, sem duplicar (ver config)
+    const _whopTodas=_temWhop?whopVendasUnificadas(WHOP_ABAS.filter(t=>salesByTab[t]).map(t=>({tab:t,j:salesByTab[t]}))):[];
     const rowsOf=p=>{
       if(!_temFonte(p)) return [];
       if(!p.offers.length&&p.id!==FRONT_ID) return [];
       const ok=new Set(p.offers.map(o=>o.toLowerCase()));
+      // Whop: só o Product ID do produto (as abas têm vendas de outros produtos)
+      if(p.plataforma==="whop") return ok.size?_whopTodas.filter(r=>ok.has((r.offerCode||"").toLowerCase())):[];
       const _k=p.sheet+"|"+(p.plataforma||"hotmart");
       if(p.sheet&&!_parsedTabs[_k]) _parsedTabs[_k]=(p.plataforma==="whop"?parseWhopExportRows:parseHotmartRows)(salesByTab[p.sheet]||{values:[]});
       if(!_parsedTabs[_k]) _parsedTabs[_k]=[];
       let rows=_parsedTabs[_k].filter(r=>!ok.size||ok.has((r.offerCode||"").toLowerCase()));
-      // + vendas da automação deste produto (só com Product ID definido — a aba tem outros produtos)
-      if(p.plataforma==="whop"&&ok.size) rows=rows.concat(_autoWhop.filter(r=>ok.has((r.offerCode||"").toLowerCase())));
       if(!rows.length&&_parsedTabs[_k].length)
         console.warn(`[funil] "${p.sheet}" tem ${_parsedTabs[_k].length} linhas, mas nenhuma na oferta ${p.offers.join("/")} — confira o código da oferta e a coluna data.purchase.offer.code`);
       return rows;
