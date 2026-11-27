@@ -601,6 +601,11 @@ const WHOP_AUTOMACAO_ATIVA = true;
 // funil pega só o próprio Product ID — as abas têm vendas de outros produtos.
 // Ordem = prioridade dos dados quando o mesmo pagamento aparece em mais de uma.
 const WHOP_ABAS = [SHEET_WHOP_ACOMP, SHEET_WHOP, SHEET_WHOP_AUTO];
+// Pagamentos de teste / acesso grátis ("Payment method = free" no export antigo),
+// que voltaram para a aba "Base vendas - Whop" em 27/11 sem a coluna de forma de
+// pagamento. Nunca contam como venda.
+const WHOP_IDS_IGNORAR = ["pay_VsH6UPX8NnnzYz","pay_i5SVxqtRgrL6x6","pay_TNlRDzFXNTfruu",
+  "pay_8LpwZCX78Tj9hk","pay_DonYpin4NJKaMQ","pay_wQapoGHvV1fYHU"];
 
 // Nome do dashboard (usado nos títulos e nos resumos copiáveis)
 const FUNIL_NOME = "Dra Ana - B Ready";
@@ -1328,14 +1333,14 @@ function parseWhopWebhookRows(sheetJ){
     if(tipo && tipo!=="payment.succeeded") continue;
     if(st && st!=="paid") continue;
     const paidAt=r["data.paid_at"]||r["data.payment.paid_at"]||"";
-    const ms=new Date(paidAt).getTime(); if(!ms||isNaN(ms)) continue;
-    const d=new Date(ms+VENDAS_UTC_OFFSET_H*60*60*1000).toISOString().split("T")[0];
-    if(d<"2020-01-01") continue;
+    // aceita "2026-11-13T14:40:14.442Z" (webhook) e "2026-11-13 11:40:14 -0300" (export colado)
+    const d=_whopDateISO(paidAt); if(!d||d<"2020-01-01") continue;
     const total=_num(r["data.total"]||r["data.payment.total"]||r["data.amount"]);
     if(WHOP_IGNORAR_GRATIS && total<=0) continue;
     const curr=String(r["data.currency"]||"USD").toUpperCase().trim();
     const email=String(r["data.user.email"]||r["data.payment.user.email"]||"").toLowerCase().trim();
     const id=String(r["data.id"]||r["data.payment.id"]||"").trim() || ("sem-id|"+email+"|"+paidAt);
+    if(WHOP_IDS_IGNORAR.includes(id)) continue;   // pagamentos de teste / grátis
     const _u=_utmDaLinha(r);
     out.push({
       _utmCamp:_u.campName, _utmPage:_u.page,
@@ -1374,7 +1379,7 @@ function whopVendasUnificadas(abas){
       if(!ex){ porId.set(r._payId,r); novas++; continue; }
       rep++;
       if(!ex["Ad Id"]&&r["Ad Id"]) ex["Ad Id"]=r["Ad Id"];           // completa UTM que faltar
-      for(const f of ["_utmCamp","_utmPage","platform","placement"]) if(!ex[f]&&r[f]) ex[f]=r[f];
+      for(const f of ["_utmCamp","_utmPage","platform","placement","Telefone"]) if(!ex[f]&&r[f]) ex[f]=r[f];
     }
     for(const f of rf) refunds.set(f.id,f);                            // reembolso repetido conta 1x
     log.push(`${tab}: ${rows.length} pagamentos (${novas} novos, ${rep} repetidos), ${rf.length} reembolsos`);
