@@ -1798,8 +1798,10 @@ function getDailyT(start,end){
   const d=D();
   const metaA=getMetaActive();
   const vA=getVendasActive();
-  return Object.keys(metaA).sort().filter(dt=>dt>=start&&dt<=end).map(date=>{
-    const m=metaA[date];
+  // dias com venda e ainda sem linha na Base meta também entram (investimento 0)
+  const _dias=[...new Set([...Object.keys(metaA),...Object.keys(vA)])];
+  return _dias.sort().filter(dt=>dt>=start&&dt<=end).map(date=>{
+    const m=metaA[date]||{spend:0,clicks:0,impressions:0,landingViews:0,checkouts:0,purchases:0};
     const v=vA[date]||{qtd:0};
     const cpc   = m.clicks>0     ? m.spend/m.clicks          : 0;
     const ctr   = m.impressions>0 ? (m.clicks/m.impressions)*100 : 0;
@@ -2896,6 +2898,9 @@ function renderAnuncios(){
     const adIdsC=countryAllowedIds
       ? new Set([...adIdsPeriod].filter(id=>countryAllowedIds.has(id)))
       : adIdsPeriod;
+    // sem linha de meta no período (ex.: vendas de hoje antes da Base meta
+    // atualizar) → usa todos os anúncios da campanha; a linha entra se tiver venda
+    if(adIdsC.size===0&&!countryAllowedIds&&meta.adIds) meta.adIds.forEach(id=>adIdsC.add(id));
     if(adIdsC.size===0) continue;
     // Spend/clicks/impressions — recalcula por adId quando país filtrado
     let cSpend=0,cClicks=0,cImpr=0,cIc=0,cLv=0,cChk=0;
@@ -2911,7 +2916,8 @@ function renderAnuncios(){
         if(d>=start&&d<=end){cSpend+=vals.spend;cClicks+=vals.clicks;cImpr+=vals.impressions;cIc+=vals.ic||0;cLv+=vals.landingViews||0;cChk+=vals.checkouts||0;}
       }
     }
-    if(cSpend===0) continue;
+    {let _q=0;for(const adId of adIdsC){const byD=dd.vendasByAdDate[adId]||{};for(const vd in byD) if(vd>=start&&vd<=end) _q+=byD[vd].qtd;}
+     if(cSpend===0&&_q===0) continue;}   // sem investimento E sem venda no período → fora
     let cQtd=0, cValor=0;   // cValor = faturamento só do front (Cero)
     for(const adId of adIdsC){
       const byD=dd.vendasByAdDate[adId]||{};
@@ -3017,7 +3023,8 @@ function renderAnuncios(){
           }
         }
       }
-      if(spend===0) continue;
+      {let _q=0;for(const adId of useIds){const byD=dd.vendasByAdDate[adId]||{};for(const vd in byD) if(vd>=start&&vd<=end) _q+=byD[vd].qtd;}
+       if(spend===0&&_q===0) continue;}   // sem investimento E sem venda no período → fora
 
       // Vendas (já são por adId — basta filtrar pelos adIds certos)
       let qtd=0,valor=0,taxa=0;
@@ -3074,7 +3081,7 @@ function renderAnuncios(){
         holdRate:video3s>0?(video15s/video3s)*100:0,
         isActive, hasStatusData});
     }
-    return rows.filter(r=>r.spend>0);
+    return rows.filter(r=>r.spend>0||r.qtd>0);   // entra também anúncio com venda e sem investimento no período
   }
 
   const adRows=buildAdRows(start,end,allowedAdIds);
