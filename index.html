@@ -944,16 +944,28 @@ function inferPriceTierFromValue(valUSD){
   if(v<10.5) return "170pesos"; // 158 MXN ≈ 8.8 USD
   return "220pesos";            // 220 MXN ≈ 12.2 USD
 }
-function extractCountryFromAdset(adsetName){
-  if(!adsetName) return "México";
-  // Padrão ca{N}-{word}-{country}, captura o último segmento após o segundo "-"
-  const m=adsetName.match(/^ca\d+-.+-([a-z_]+)$/i);
-  if(m){
-    const slug=m[1].replace(/_/g," ");
-    if(slug.toUpperCase()==="EUA") return "EUA";
-    // Title-case cada palavra
-    return slug.replace(/\b\w/g,c=>c.toUpperCase());
-  }
+// ── País do conjunto de anúncios (B Ready, 29/11) ─────────────────────────
+// Padrão: o país é o ÚLTIMO trecho do nome do conjunto, depois do último "-":
+//   "aberto_advtg-mulher-25_50-equador" → Equador · "…-estados_unidos" → EUA
+// Sem país no conjunto → México (decisão de 29/11).
+const PAISES_NOME={
+  mexico:"México",equador:"Equador",ecuador:"Equador",peru:"Peru",guatemala:"Guatemala",
+  estados_unidos:"EUA",eua:"EUA",usa:"EUA",colombia:"Colombia",honduras:"Honduras",
+  porto_rico:"Porto Rico",puerto_rico:"Porto Rico",chile:"Chile",argentina:"Argentina",
+  costa_rica:"Costa Rica",el_salvador:"El Salvador",panama:"Panamá",bolivia:"Bolívia",
+  paraguai:"Paraguai",paraguay:"Paraguai",uruguai:"Uruguai",uruguay:"Uruguai",
+  venezuela:"Venezuela",nicaragua:"Nicarágua",republica_dominicana:"República Dominicana",
+  espanha:"Espanha",espana:"Espanha",brasil:"Brasil",canada:"Canadá",cuba:"Cuba",
+};
+function _semAcento(s){ return String(s||"").normalize("NFD").replace(/[̀-ͯ]/g,"").toLowerCase().trim(); }
+function extractCountryFromAdset(adsetName,campName){
+  const partes=_semAcento(adsetName).split("-");
+  const ult=partes[partes.length-1]||"";
+  if(partes.length>1&&PAISES_NOME[ult]) return PAISES_NOME[ult];
+  // trecho final só com letras e que não é parte do público (aberto, quente, mulher…)
+  if(partes.length>1&&/^[a-z_]+$/.test(ult)&&!/aberto|advtg|quente|morno|frio|mulher|homem|todos|lal|interesse/.test(ult))
+    return ult.replace(/_/g," ").replace(/\b\w/g,c=>c.toUpperCase());
+  // sem país no nome do conjunto → México (padrão do B Ready, igual ao modelo)
   return "México";
 }
 
@@ -1495,7 +1507,7 @@ async function loadData(force=false){
       const igUrl=r["Instagram Permalink URL"]||"";
       const campName=r["Campaign Name"]||"—";
       const adsetName=r["Adset Name"]||"";
-      const country=extractCountryFromAdset(adsetName);
+      const country=extractCountryFromAdset(adsetName,campName);
       const spendV=_spendMeta;
       const clicksV=piS(r["Action Link Clicks"]);
       const impressV=piS(r["Impressions"]);
@@ -3196,9 +3208,10 @@ function renderAnuncios(){
         "China":"🇨🇳","Espanha":"🇪🇸","Bolívia":"🇧🇴","Paraguai":"🇵🇾",
         "Uruguai":"🇺🇾","Venezuela":"🇻🇪","Panamá":"🇵🇦","Honduras":"🇭🇳",
         "Nicarágua":"🇳🇮","Cuba":"🇨🇺","República Dominicana":"🇩🇴",
+        "Porto Rico":"🇵🇷","Canadá":"🇨🇦","Sem país no nome":"🌎",
       };
       // Linha "Todos" agrega todos os países
-      const totRow={spend:0,clicks:0,impressions:0,qtd:0,funilRev:0,ic:0};
+      const totRow={spend:0,clicks:0,impressions:0,qtd:0,valor:0,funilRev:0,ic:0};   // valor:0 (antes faltava → ROAS do front da linha Todos dava 0)
       for(const s of Object.values(countryStats)){
         totRow.spend+=s.spend;totRow.clicks+=s.clicks;
         totRow.impressions+=s.impressions;totRow.qtd+=s.qtd;totRow.valor+=(s.valor||0);totRow.funilRev+=s.funilRev;totRow.ic+=(s.ic||0);
