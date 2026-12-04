@@ -665,7 +665,7 @@ const VENDAS_UTC_OFFSET_H = -6;
 const CACHE_KEY="dash_bready_v1";
 
 // Metas aba Principal
-// B Ready: 743 MXN ÷ 18 ≈ $41,28 de ticket
+// B Ready: 743 MXN ÷ 18 ≈ $41,28 de ticket (até 30/11) · ÷ 20 ≈ $37,15 (desde 01/12)
 const META_CPV=39, META_ROAS=1.20, META_TICKET=41;   // meta CPV $39 (02/12)
 const TAXA_IMPOSTO=1.0;
 
@@ -1049,9 +1049,21 @@ const FX_RATES={
   ARS:1000, COP:4100, CLP:960, PEN:3.75, CRC:530, GTQ:7.8,
   HNL:25, NIO:36.5, DOP:60, BOB:6.9, PYG:7700, UYU:41,
 };
-function toUSD(valor, currency){
+// Câmbio do MXN por período (data da venda, mesmo dia usado na dash):
+// até 30/11/2026 → 18 · a partir de 01/12/2026 → 20. Para mudar de novo,
+// acrescente uma linha {desde:"AAAA-MM-DD", taxa:N} (a mais recente vale).
+const FX_MXN_PERIODOS=[
+  {desde:"2000-01-01", taxa:18},
+  {desde:"2026-12-01", taxa:20},
+];
+function fxMXN(dataISO){
+  let t=FX_MXN_PERIODOS[0].taxa;
+  for(const p of FX_MXN_PERIODOS) if(dataISO&&dataISO>=p.desde) t=p.taxa;
+  return t;
+}
+function toUSD(valor, currency, dataISO){
   const c=(currency||"USD").toUpperCase().trim();
-  const rate=FX_RATES[c]||1;
+  const rate=c==="MXN"?fxMXN(dataISO||todayISO()):(FX_RATES[c]||1);
   return valor/rate;
 }
 
@@ -1275,7 +1287,7 @@ function parseWhopExportRows(sheetJ){
     const d=_whopDateISO(paidAt); if(!d||d<"2020-01-01") continue;
     const sub_=parseFloat(String(r["Subtotal"]||"0").replace(",","."))||0;
     const curr=(r["Payment Currency"]||"USD").toUpperCase();
-    const valor=toUSD(sub_,curr);
+    const valor=toUSD(sub_,curr,d);
     const refunded=parseFloat(String(r["Refunded amount"]||"0").replace(",","."))||0;
     const _u=whopUtm(r["URL"]||r["url"]||"");
     const adId=_u.adId, _plat=_u.platform, _plac=_u.placement;
@@ -1363,7 +1375,7 @@ function parseWhopWebhookRows(sheetJ){
       "Status da compra":"Paga",
       "Data da compra":d,
       "Nome do produto":String(r["data.product.title"]||"").trim(),
-      "Valor do produto":toUSD(total,curr).toFixed(2),
+      "Valor do produto":toUSD(total,curr,d).toFixed(2),
       "Taxa da plataforma":"0",
       "Ad Id":_u.adId,
       _src:"whop_webhook",platform:_u.platform,placement:_u.placement,
@@ -1403,7 +1415,7 @@ function whopVendasUnificadas(abas){
     const v=porId.get(pid); if(!v) continue;
     nRef++;
     if(!f.total||f.valor>=f.total*0.99) v["Status da compra"]="Reembolsado";
-    else v["Valor do produto"]=Math.max(0,(parseFloat(v["Valor do produto"])||0)-toUSD(f.valor,v._curr||f.curr)).toFixed(2); // parcial
+    else v["Valor do produto"]=Math.max(0,(parseFloat(v["Valor do produto"])||0)-toUSD(f.valor,v._curr||f.curr,v["Data da compra"])).toFixed(2); // parcial
   }
   console.log("[whop] "+log.join(" | ")+` → ${porId.size} pagamentos únicos, ${nRef} reembolsados`);
   return [...porId.values()];
