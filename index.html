@@ -3489,7 +3489,7 @@ function renderAnuncios(){
       const fD=v=>fBRL(v).replace("R\$ ","$ ");
       const fDM=iso=>{if(!iso)return"";const[y,m,d]=iso.split("-");return d+"/"+m;};
       const selRows=[...adRows].filter(r=>S.selectedAds.has(r.advCode)).sort((a,b)=>b.qtd-a.qtd);
-      const hdr=`*Melhores ads - Finanzas con Proposito - ${FUNIL_NOME}*\n_${fDM(start)} a ${fDM(end)}_`;
+      const hdr=`*Melhores ads - ${FUNIL_NOME}*\n_${fDM(start)} a ${fDM(end)}_`;
       const blocks=selRows.map(r=>{
         const lines=["Nome do ad  ⤵️",r.adName||r.advCode];
         if(r.igUrl) lines.push(r.igUrl);
