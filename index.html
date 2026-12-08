@@ -604,6 +604,9 @@ const WHOP_ABAS = [SHEET_WHOP_ACOMP, SHEET_WHOP, SHEET_WHOP_AUTO];
 // Pagamentos de teste / acesso grátis ("Payment method = free" no export antigo),
 // que voltaram para a aba "Base vendas - Whop" em 27/11 sem a coluna de forma de
 // pagamento. Nunca contam como venda.
+// Mesma pessoa (e-mail OU telefone) + mesmo produto dentro desta janela = 1 venda
+// (fica a primeira compra paga). 0 desliga esta regra (fica só o ID do pagamento).
+const WHOP_DEDUP_DIAS = 7;
 const WHOP_IDS_IGNORAR = ["pay_VsH6UPX8NnnzYz","pay_i5SVxqtRgrL6x6","pay_TNlRDzFXNTfruu",
   "pay_8LpwZCX78Tj9hk","pay_DonYpin4NJKaMQ","pay_wQapoGHvV1fYHU"];
 
@@ -1417,7 +1420,28 @@ function whopVendasUnificadas(abas){
     if(!f.total||f.valor>=f.total*0.99) v["Status da compra"]="Reembolsado";
     else v["Valor do produto"]=Math.max(0,(parseFloat(v["Valor do produto"])||0)-toUSD(f.valor,v._curr||f.curr,v["Data da compra"])).toFixed(2); // parcial
   }
-  console.log("[whop] "+log.join(" | ")+` → ${porId.size} pagamentos únicos, ${nRef} reembolsados`);
+  // ── 2ª regra (08/12): mesma pessoa + MESMO produto em até 7 dias = 1 venda ──
+  // Pessoa = mesmo e-mail OU mesmo telefone (últimos 10 dígitos). Só compras
+  // pagas entram na comparação; fica a primeira (mais antiga) e as seguintes
+  // dentro de 7 dias dela saem (completando UTM/telefone que faltar na que ficou).
+  const JANELA_MS=WHOP_DEDUP_DIAS*24*60*60*1000;
+  const _tel=r=>{const t=String(r["Telefone"]||"").replace(/\D/g,""); return t.length>=8?t.slice(-10):"";};
+  const _ms=r=>{ const t=new Date(String(r._orderDate||"").replace(/^(\d{4}-\d\d-\d\d) (\d\d:\d\d:\d\d) ([+-]\d\d)(\d\d)$/,"$1T$2$3:$4")).getTime();
+                 return isNaN(t)?new Date((r["Data da compra"]||"")+"T12:00:00Z").getTime():t; };
+  const pagas=[...porId.values()].filter(r=>r["Status da compra"]==="Paga").sort((a,b)=>_ms(a)-_ms(b));
+  const fic=[]; let nDup=0;
+  for(const r of pagas){
+    if(!WHOP_DEDUP_DIAS) break;
+    const em=String(r["Email"]||"").toLowerCase().trim(), tl=_tel(r), t=_ms(r), prod=String(r.offerCode||"").toLowerCase();
+    const k=fic.find(x=>x.prod===prod && t-x.t>=0 && t-x.t<JANELA_MS && ((em&&x.em===em)||(tl&&x.tl===tl)));
+    if(k){
+      porId.delete(r._payId); nDup++;
+      for(const f of ["Ad Id","_utmCamp","_utmPage","platform","placement","Telefone","Email"]) if(!k.r[f]&&r[f]) k.r[f]=r[f];
+      continue;
+    }
+    fic.push({r,em,tl,t,prod});
+  }
+  console.log("[whop] "+log.join(" | ")+` → ${porId.size} pagamentos únicos, ${nRef} reembolsados, ${nDup} repetidos pela mesma pessoa em ${WHOP_DEDUP_DIAS} dias`);
   return [...porId.values()];
 }
 
