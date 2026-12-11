@@ -631,8 +631,10 @@ const FUNIL_NOME = "Dra Ana - B Ready";
 const ASCENSOES_ATIVAS = true;
 const FUNIL_PRODUTOS = [
   {id:"front", label:"B Ready",   short:"B Ready",  step:"Entrada (Front-end)", fill:"#1d4ed8", text:"#dbeafe", sheet:SHEET_WHOP, plataforma:"whop", offers:["prod_wNNYtHrPsf4YL"]},
-  {id:"asc1",  label:"Acompañamiento B-ready", short:"Acompañamiento", step:"Upsell 1", fill:"#92400e", text:"#fef3c7", sheet:SHEET_WHOP_ACOMP, plataforma:"whop", offers:["prod_xS8dyR3D1nDnp"]},
-  {id:"asc2",  label:"Upsell 2",  short:"Upsell 2", step:"Upsell 2",            fill:"#065f46", text:"#d1fae5", sheet:"",         plataforma:"whop", offers:[]},
+  {id:"asc1",  label:"Acompañamiento B-ready", short:"Acompañamiento", step:"Upsell 1", fill:"#92400e", text:"#fef3c7", sheet:SHEET_WHOP_ACOMP, plataforma:"whop", offers:["prod_xS8dyR3D1nDnp"], semFront:true},  // só quem comprou o B Ready acessa a oferta → toda venda conta no funil
+  // Germinar: vendido no webinário (última etapa). Cai nas abas do Whop (webhook) —
+  // não precisa de aba própria: basta o Product ID.
+  {id:"asc2",  label:"Germinar",  short:"Germinar", step:"Webinário",           fill:"#065f46", text:"#d1fae5", sheet:"",         plataforma:"whop", offers:["prod_S6HXpks8wgtTs"], semFront:true},  // semFront: conta toda venda no funil, mesmo sem casar com um comprador do B Ready (só quem comprou o B Ready tem acesso à oferta)
 ];
 const FRONT_ID = FUNIL_PRODUTOS[0].id;
 // Entram no funil o front-end e as ascensões já configuradas (aba + oferta).
@@ -2987,12 +2989,13 @@ function renderAnuncios(){
     let _cCero=0,_cMapa=0;
     for(const ek of campEvKeys){
       const prods=keyToProds.get(ek)||new Set();
-      if(ASC1&&(prods.has(ASC1.id)||(ASC2&&prods.has(ASC2.id)))) _cCero++;
+      if(ASC1&&prods.has(ASC1.id)) _cCero++;          // take rate asc1 = só asc1
+      if(ASC2&&prods.has(ASC2.id)) _cMapa++;          // take rate asc2 sobre o front
     }
     campRows.push({campName,spend:cSpend,clicks:cClicks,impressions:cImpr,
       qtd:cQtd,valor:campFunilRev,valorFront:cValor,
       trCero:campEvKeys.size>0?(_cCero/campEvKeys.size)*100:0,
-      trMapa:_cCero>0?(_cMapa/_cCero)*100:0,
+      trMapa:campEvKeys.size>0?(_cMapa/campEvKeys.size)*100:0,
       cpc:cClicks>0?cSpend/cClicks:0,
       ctr:cImpr>0?(cClicks/cImpr)*100:0,
       cpm:cImpr>0?(cSpend/cImpr)*1000:0,
@@ -3112,11 +3115,12 @@ function renderAnuncios(){
       let _aCero=0,_aMapa=0;
       for(const ek of adEvKeys){
         const prods=keyToProds.get(ek)||new Set();
-        if(ASC1&&(prods.has(ASC1.id)||(ASC2&&prods.has(ASC2.id)))) _aCero++;
+        if(ASC1&&prods.has(ASC1.id)) _aCero++;
+        if(ASC2&&prods.has(ASC2.id)) _aMapa++;
       }
       rows.push({advCode,adName:dd.metaByAd[advCode]?.adName||advCode,campName:dd.metaByAd[advCode]?.campName||"",spend,clicks,impressions,qtd,valor,igUrl,
         trCero:adEvKeys.size>0?(_aCero/adEvKeys.size)*100:0,
-        trMapa:_aCero>0?(_aMapa/_aCero)*100:0,
+        trMapa:adEvKeys.size>0?(_aMapa/adEvKeys.size)*100:0,
         cpc:clicks>0?spend/clicks:0,
         ctr:impressions>0?(clicks/impressions)*100:0,
         cpm:impressions>0?(spend/impressions)*1000:0,
@@ -3739,7 +3743,7 @@ function getFunilSteps(funil){
     {id:"ob_combo", label:"Combo Calc + Ingreso",                  step:"Order Bump",          fill:"#b45309", text:"#fef3c7", isOB:true},
     {id:"reto",     label:"Finanzas - Reto 14 Dias",              step:"Upsell",              fill:"#92400e", text:"#fef3c7"},
   ];
-  return FUNIL_ATIVO.map(p=>({id:p.id,label:p.label,short:p.short,step:p.step,fill:p.fill,text:p.text}));
+  return FUNIL_ATIVO.map(p=>({id:p.id,label:p.label,short:p.short,step:p.step,fill:p.fill,text:p.text,semFront:!!p.semFront}));
 }
 
 
@@ -3950,7 +3954,20 @@ function buildFunilData(rows, start, end, funil){
   for(const [,buyer] of buyers){
     const paid = buyer.products.filter(p=>p.status==="Paga");
     const mainPurchases = paid.filter(p=>p.id===primaryId).sort((a,b)=>a.date.localeCompare(b.date));
-    if(!mainPurchases.length) continue;
+    if(!mainPurchases.length){
+      // produto com semFront (ex.: Germinar): só quem comprou o B Ready acessa a oferta,
+      // então a venda conta mesmo sem casar e-mail/telefone com uma compra do B Ready
+      const _sf=new Set(getFunilSteps(f).filter(s=>s.semFront).map(s=>s.id));
+      for(const p of paid){
+        if(!_sf.has(p.id)) continue;
+        if(start && p.date < start) continue;
+        if(end   && p.date > end)   continue;
+        counts[p.id]=(counts[p.id]||0)+1;
+        fat[p.id]=(fat[p.id]||0)+p.valor;
+        taxa[p.id]=(taxa[p.id]||0)+(p.taxa||0);
+      }
+      continue;
+    }
     const mainDate = mainPurchases[0].date;
     const others = paid.filter(p=>{
       if(OB_FAT_IDS.has(p.id)) return false; // OBs já contados acima
@@ -3999,45 +4016,19 @@ function buildFunilData(rows, start, end, funil){
     ltv:  totalFat/manualCount,
     lucro: totalFat - totalTaxa - (totalSpend*TAXA_IMPOSTO),
     taxaAscensao: (function(){
-      // Os ids vêm dos degraus DESTE funil (front/asc1/asc2) — nunca use aqui
-      // ids de outro dashboard ("cero", "mapa_asc"…): eles não existem no Cero
-      // e a taxa zera mesmo com as vendas aparecendo nos cards.
+      // asc1 (Acompañamiento): compras no período ÷ compradores do front no período.
+      // Inclui vendas sem e-mail/telefone casado (semFront) — mesmo número do desenho do funil.
       const _upsell1Id=getFunilSteps(f)[1]?.id;
-      const _upsell2Id=getFunilSteps(f)[2]?.id;
       if(!manualCount||!_upsell1Id) return 0;
-      let cnt=0;
-      for(const [,buyer] of buyers){
-        const paid=buyer.products.filter(p=>p.status==="Paga");
-        // compra do produto principal deve estar dentro do período filtrado
-        const mp=paid.filter(p=>p.id===primaryId
-          &&(!start||p.date>=start)&&(!end||p.date<=end))
-          .sort((a,b)=>a.date.localeCompare(b.date))[0];
-        if(!mp) continue;
-        // conta quem comprou upsell1 OR upsell2 (Mapa + Webinário somados)
-        const ascendeu=paid.some(p=>(p.id===_upsell1Id||(_upsell2Id&&p.id===_upsell2Id))&&p.date>=mp.date);
-        if(ascendeu) cnt++;
-      }
-      return (cnt/manualCount)*100;
+      return ((counts[_upsell1Id]||0)/manualCount)*100;
     })(),
     taxaMapa: (function(){
-      const _upsell1Id=getFunilSteps(f)[1]?.id;
+      // asc2 (Germinar, webinário): compras do Germinar NO PERÍODO ÷ compradores do
+      // front no período — o webinário vende também para quem comprou o B Ready
+      // antes do período, então a taxa "em coorte" ficaria artificialmente baixa.
       const _upsell2Id=getFunilSteps(f)[2]?.id;
-      const _upsell2bId=getFunilSteps(f)[3]?.id; // webinário (paralelo ao mapa)
-      const upsell1Count=counts[_upsell1Id||""]||0;
-      if(!_upsell2Id||!upsell1Count) return 0;
-      let cnt=0;
-      for(const [,buyer] of buyers){
-        const paid=buyer.products.filter(p=>p.status==="Paga");
-        // compra do upsell1 deve estar dentro do período filtrado
-        const cp=paid.filter(p=>p.id===_upsell1Id
-          &&(!start||p.date>=start)&&(!end||p.date<=end))
-          .sort((a,b)=>a.date.localeCompare(b.date))[0];
-        if(!cp) continue;
-        // conta mapa OR webinário (ambos são upsell 2 paralelos)
-        const comprou=paid.some(p=>(p.id===_upsell2Id||(_upsell2bId&&p.id===_upsell2bId))&&p.date>=cp.date);
-        if(comprou) cnt++;
-      }
-      return (cnt/upsell1Count)*100;
+      if(!manualCount||!_upsell2Id) return 0;
+      return ((counts[_upsell2Id]||0)/manualCount)*100;
     })(),
     statusCounts, statusVals, statusByProd, buyers,
   };
@@ -4072,7 +4063,7 @@ function renderFunil(){
   const cnt4=s4?counts[s4.id]||0:0;
   const cnt5=s5?counts[s5.id]||0:0;
   const pct1=cnt0>0?(cnt1/cnt0)*100:0;
-  const pct2=cnt1>0?(cnt2/cnt1)*100:0;
+  const pct2=cnt0>0?(cnt2/cnt0)*100:0;   // asc2 sobre o front
 
   const roasC=statusColor(roas,META_ROAS,true);
   const lucroC=lucro>=0?"var(--green)":"var(--red)";
@@ -4147,7 +4138,7 @@ function renderFunil(){
     // não-FEO: cascata
     svgSteps.push({...s0,count:cnt0,fat:fat[s0.id]||0,w:SW,pct:"100%"});
     if(s1) svgSteps.push({...s1,count:cnt1,fat:fat[s1.id]||0,w:Math.max(SW*(pct1/100),40),pct:`${pct1.toFixed(1)}% dos compradores ${s0.label}`});
-    if(s2) svgSteps.push({...s2,count:cnt2,fat:fat[s2.id]||0,w:Math.max(SW*(pct2/100)*(pct1/100),30),pct:`${pct2.toFixed(1)}% dos compradores ${s1?.label||""}`});
+    if(s2) svgSteps.push({...s2,count:cnt2,fat:fat[s2.id]||0,w:Math.max(SW*(pct2/100),30),pct:`${pct2.toFixed(1)}% dos compradores ${s0.label}`});
     SH=svgSteps.length*(BH+GAP)-GAP;
     svgSteps.forEach((s,i)=>{
       const y=i*(BH+GAP);
@@ -4273,7 +4264,7 @@ function renderFunil(){
             const n1=s1?d[s1.id]||0:0;
             const n2=s2?d[s2.id]||0:0;
             const tr1=n0>0?(n1/n0*100):0;
-            const tr2=n1>0?(n2/n1*100):0;
+            const tr2=n0>0?(n2/n0*100):0;   // asc2 sobre o front
             const bw=Math.round((n0/maxPrimary)*72);
             const [y2,mo]=m.split("-");
             const tr1C=tr1>=30?"var(--green)":tr1>=15?"var(--amber)":"var(--muted)";
@@ -4378,7 +4369,7 @@ function renderFunil(){
       _trPoints.push({label:_dp[2]+"/"+_dp[1],date:_ds2,
         reto:_dR,cero:_dC,mapa:_dM,
         trCero:_dR>0?(_dC/_dR)*100:0,
-        trMapa:_dC>0?(_dM/_dC)*100:0});
+        trMapa:_dR>0?(_dM/_dR)*100:0});   // asc2 sobre o front
     }
   }
   el.innerHTML=`
@@ -4406,7 +4397,7 @@ function renderFunil(){
           }).join("")
         : [
             s1?`<div class="kc"><div class="kc-lbl">Take rate ${shortLbl(s1)}</div><div class="kc-val kc-val-sm">${taxaAscensao.toFixed(1)}%</div><div class="kc-sub">${cnt1} de ${cnt0} compraram</div></div>`:"",
-            s2?`<div class="kc"><div class="kc-lbl">Take rate ${shortLbl(s2)}</div><div class="kc-val kc-val-sm" style="color:#34d399">${(taxaMapa||0).toFixed(1)}%</div><div class="kc-sub">${cnt2} de ${cnt1} compraram</div></div>`:"",
+            s2?`<div class="kc"><div class="kc-lbl">Take rate ${shortLbl(s2)}</div><div class="kc-val kc-val-sm" style="color:#34d399">${(taxaMapa||0).toFixed(1)}%</div><div class="kc-sub">${cnt2} de ${cnt0} compraram</div></div>`:"",
           ].join("")
       }
       ${ticketCards}
