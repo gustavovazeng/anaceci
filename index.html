@@ -4176,8 +4176,8 @@ function renderFunil(){
       const d=toISO(r["Data da compra"]||"")||""; if(!d) continue;
       const mes=d.slice(0,7);
       const pid=classifyProduct(r["Nome do produto"]||"",funil); if(!pid) continue;
-      // Upsell: só conta se comprador tem o produto principal
-      if(pid!==primaryId){
+      // Upsell: só conta se comprador tem o produto principal (exceto semFront: conta tudo)
+      if(pid!==primaryId&&!steps.find(s=>s.id===pid&&s.semFront)){
         const em=(r["Email"]||"").toLowerCase().trim();
         const tel=(r["Telefone"]||"").replace(/\D/g,"");
         const ok=(em&&validBuyerKeys.has("e:"+em))||(tel&&validBuyerKeys.has("t:"+tel));
@@ -4353,7 +4353,7 @@ function renderFunil(){
       if(!_rd||!_dmap[_rd]) continue;
       var _pid=classifyProduct(_r["Nome do produto"]||"",funil);
       if(!_pid) continue;
-      if(_pid!==s0.id){
+      if(_pid!==s0.id&&!steps.find(function(s){return s.id===_pid&&s.semFront;})){
         var _em=(_r["Email"]||"").toLowerCase().trim();
         var _tel=(_r["Telefone"]||"").replace(/\D/g,"");
         if(!(_em&&_vbk.has("e:"+_em))&&!(_tel&&_vbk.has("t:"+_tel))) continue;
