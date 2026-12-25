@@ -676,7 +676,7 @@ const CACHE_KEY="dash_bready_v1";
 
 // Metas aba Principal
 // B Ready: 743 MXN ÷ 18 ≈ $41,28 de ticket (até 30/11) · ÷ 20 ≈ $37,15 (desde 01/12)
-const META_CPV=39, META_ROAS=1.20, META_TICKET=41;   // meta CPV $39 (02/12)
+const META_CPV=31, META_ROAS=1.20, META_TICKET=41;   // meta CPV $31 = ticket do front ÷ 1,20 (25/12)
 const TAXA_IMPOSTO=1.0;
 
 // Metas aba Tráfego
@@ -769,7 +769,7 @@ function applyQuickCurrent(k){
   const t=todayISO();
   function _mesAnt(){const d=nowSP();const last=new Date(d.getFullYear(),d.getMonth(),0);const y=last.getFullYear();const m=String(last.getMonth()+1).padStart(2,"0");const ld=String(last.getDate()).padStart(2,"0");return{s:`${y}-${m}-01`,e:`${y}-${m}-${ld}`};}
   const map={hoje:()=>({s:t,e:t}),ontem:()=>{const y=yesterdayISO();return{s:y,e:y}},
-    "3d":()=>({s:nDaysAgoISO(2),e:t}),"7d":()=>({s:nDaysAgoISO(6),e:t}),
+    "3d":()=>({s:nDaysAgoISO(3),e:yesterdayISO()}),"7d":()=>({s:nDaysAgoISO(7),e:yesterdayISO()}),
     "mes-ant":_mesAnt,mes:()=>({s:firstOfMonthISO(),e:t})};
   const r=map[k]?.();if(!r)return;
   S.startDate=r.s;S.endDate=r.e;S.activeQuick=k;
@@ -825,7 +825,7 @@ function applyFunilQuick(k){
   if(k==="all"){S.startDate="";S.endDate="";}
   else if(k==="hoje"){S.startDate=t;S.endDate=t;}
   else if(k==="ontem"){const y=yesterdayISO();S.startDate=y;S.endDate=y;}
-  else if(k==="7d"){S.startDate=nDaysAgoISO(6);S.endDate=t;}
+  else if(k==="7d"){S.startDate=nDaysAgoISO(7);S.endDate=yesterdayISO();}
   else if(k==="30d"){S.startDate=nDaysAgoISO(29);S.endDate=t;}
   else if(k==="mes"){S.startDate=firstOfMonthISO();S.endDate=t;}
   renderFunil();
@@ -847,14 +847,14 @@ function parseBRLAbs(s){ return Math.abs(parseBRL(s)); }
 function parseUSD(s){ if(!s||s==="-"||s==="0")return 0;return parseFloat(String(s).replace(/[$\s,]/g,"").trim())||0; }
 // Converte gasto de anúncio (campo "Spend") para USD a partir do nome da conta.
 // Prioridade: novo formato "(MXN)"/"(USD)" no nome → legado por nome exato → default MXN
-function metaSpendToUSD(rawSpend, accountName){
+function metaSpendToUSD(rawSpend, accountName, dataISO){
   const acc=(accountName||"").toUpperCase();
   // Contas explicitamente USD: CA03/CA04/Conta G têm prioridade sobre qualquer sufixo
   if(/^CA0[34]\b/.test(acc)||acc.startsWith("CONTA G")) return rawSpend;
-  if(acc==="CONTA 2 CARTÃO"||acc==="CONTA 2") return rawSpend/18;  // MXN legado
+  if(acc==="CONTA 2 CARTÃO"||acc==="CONTA 2") return rawSpend/fxMXN(dataISO);  // MXN legado
   if(acc.includes("(USD)")) return rawSpend;
-  if(acc.includes("(MXN)")) return rawSpend/18;
-  return rawSpend/18; // default: MXN
+  if(acc.includes("(MXN)")) return rawSpend/fxMXN(dataISO);
+  return rawSpend/fxMXN(dataISO); // default: MXN
 }
 
 // Normaliza status numérico da Eduzz para texto
@@ -1558,7 +1558,7 @@ async function loadData(force=false){
       const d=toISO(r["Date"]);if(!d)continue;
       if(!mD[d])mD[d]={spend:0,clicks:0,impressions:0,landingViews:0,checkouts:0,purchases:0};
       const _accMeta=(r["Account Name"]||r["Account name"]||r[""]||"").trim();
-      const _spendMeta=metaSpendToUSD(parseBRL(r["Spend (Cost, Amount Spent)"]),_accMeta);
+      const _spendMeta=metaSpendToUSD(parseBRL(r["Spend (Cost, Amount Spent)"]),_accMeta,d);
       mD[d].spend        += _spendMeta;
       mD[d].clicks       += piS(r["Action Link Clicks"]);
       mD[d].impressions  += piS(r["Impressions"]);
@@ -1965,7 +1965,7 @@ function applyQuick(k){
   const t=todayISO();
   function _mesAnt(){const d=nowSP();const last=new Date(d.getFullYear(),d.getMonth(),0);const y=last.getFullYear();const m=String(last.getMonth()+1).padStart(2,"0");const ld=String(last.getDate()).padStart(2,"0");return{s:`${y}-${m}-01`,e:`${y}-${m}-${ld}`};}
   const map={hoje:()=>({s:t,e:t}),ontem:()=>{const y=yesterdayISO();return{s:y,e:y}},
-    "3d":()=>({s:nDaysAgoISO(2),e:t}),"7d":()=>({s:nDaysAgoISO(6),e:t}),
+    "3d":()=>({s:nDaysAgoISO(3),e:yesterdayISO()}),"7d":()=>({s:nDaysAgoISO(7),e:yesterdayISO()}),
     "mes-ant":_mesAnt,mes:()=>({s:firstOfMonthISO(),e:t})};
   const r=map[k]?.();if(!r)return;
   S.startDate=r.s;S.endDate=r.e;S.activeQuick=k;
@@ -3923,14 +3923,14 @@ function feoPriceFilterBar(){
 }
 function feoFiltersBar(){ return feoTempFilterBar()+feoPriceFilterBar(); }
 function getFeoMetaCPV(){
-  if(S.feoPriceFilter==="85pesos")  return 4.74;
+  if(S.feoPriceFilter==="85pesos")  return 4.25;
   if(S.feoPriceFilter==="170pesos") return 9.44;
   if(S.feoPriceFilter==="220pesos") return 12.22;
   return null;
 }
 function getCpvMetaFromCamp(campName){
   const p=extractPriceFromCamp(campName||"");
-  if(p==="85pesos")  return 4.74;
+  if(p==="85pesos")  return 4.25;
   if(p==="170pesos") return 9.44;
   if(p==="220pesos") return 12.22;
   return null;
