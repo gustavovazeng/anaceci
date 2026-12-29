@@ -656,7 +656,7 @@ const META_TAKE_RATE_ASC1 = 15;
 // quem recusou o upsell 1 (compradores do B Ready − compradores do upsell).
 // Quando for lançado, falta ligar a contagem das vendas (hoje count/fat são 0 fixos).
 const META_CONV = {asc1:META_TAKE_RATE_ASC1, down1:7.5, asc2:1.4};
-const DOWNSELL = {id:"down1", label:"Acompañamiento B-ready", short:"Downsell", step:"Downsell", fill:"#5b21b6", text:"#ede9fe", count:0, fat:0};
+const DOWNSELL = {id:"down1", label:"Acompañamiento B-ready", short:"Downsell", step:"Downsell", fill:"#5b21b6", text:"#ede9fe", count:0, fat:0, ticketPrev:31.5};   // ticketPrev: preço previsto, usado na meta de faturamento enquanto não há venda
 const shortLbl = p => (p&&(p.short||(p.label||"").split(" ")[0]))||"";   // nome curto nos cards/colunas
 
 // ── Regras das vendas Whop ────────────────────────────────────────────────
@@ -3982,22 +3982,34 @@ function deduplicateFunilRows(rows){
 
 // Desenho do funil de conversão: faixas com os números à esquerda e o funil à direita.
 // No celular os números vão dentro do próprio funil.
-function svgFunilConversao(svgSteps,cnt0,cnt1){
+// Meta de faturamento = vendas que teria com a meta batida × ticket médio real da etapa:
+//   front → investimento ÷ META_CPV · upsell e Germinar → compradores do front × meta
+//   downsell → quem recusou o upsell × meta × preço previsto
+function svgFunilConversao(svgSteps,cnt0,cnt1,gasto){
   const etapas=[];
   svgSteps.forEach(s=>{
-    etapas.push({...s,base:cnt0,baseTxt:"dos compradores "+svgSteps[0].short});
-    if(s.id==="asc1") etapas.push({...DOWNSELL,base:Math.max(cnt0-cnt1,0),baseTxt:"de quem recusou o upsell"});
+    etapas.push({...s,base:cnt0});
+    if(s.id==="asc1") etapas.push({...DOWNSELL,base:Math.max(cnt0-cnt1,0)});
   });
   const pc=v=>v.toFixed(1).replace(".",",")+"%";
   etapas.forEach((e,i)=>{
-    const tx=e.base>0?e.count/e.base*100:0, meta=META_CONV[e.id];
     e.front=i===0;
-    e.taxa=e.front?"100%":pc(tx);
-    e.meta=meta==null?"—":String(meta).replace(".",",")+"%";
-    e.metaSub=meta==null?"":e.id===DOWNSELL.id&&!e.count?"ainda sem oferta":tx>=meta?"▲ na meta":"▼ abaixo da meta";
+    const meta=META_CONV[e.id]||0, ticket=e.count>0?e.fat/e.count:(e.ticketPrev||0);
+    e.ticketTxt=ticket>0?(e.count>0?"ticket ":"previsto ")+fBRL(ticket):"";
+    if(e.front){
+      e.kpiL="Custo por venda"; e.kpi=e.count>0?fBRL(gasto/e.count):"—";
+      e.metaTxt="meta "+fBRL(META_CPV).replace(/[.,]00$/,"");
+      e.fatMeta=gasto/META_CPV*ticket;
+    } else {
+      e.kpiL="Conversão"; e.kpi=pc(e.base>0?e.count/e.base*100:0);
+      e.metaTxt="meta "+String(meta).replace(".",",")+"%"+(e.id===DOWNSELL.id?" de quem recusou":"");
+      e.fatMeta=e.base*meta/100*ticket;
+    }
+    const dif=e.fat-e.fatMeta;
+    e.difTxt=!(e.fatMeta>0)?"":dif<0?"▼ faltou "+fBRLShort(-dif):"▲ passou "+fBRLShort(dif);
   });
   const mob=window.innerWidth<=768, n=etapas.length;
-  const W=mob?360:1000, H=mob?96:88, EY=mob?22:30, y0=EY+2;
+  const W=mob?360:1000, H=mob?102:88, EY=mob?22:30, y0=EY+2;
   const cx=mob?180:795, wT=mob?178:200, wB=mob?108:92, arc=mob?12:16;
   const hw=y=>wT-(wT-wB)*(y-y0)/(n*H);          // meia largura do funil na altura y
   const T=(x,y,t,sz,o={})=>`<text x="${x}" y="${y}" text-anchor="${o.a||"middle"}" font-family="${o.f||"DM Sans"},sans-serif" font-size="${sz}" font-weight="${o.w||400}" fill="${o.c}" opacity="${o.o||1}">${t}</text>`;
@@ -4010,10 +4022,10 @@ function svgFunilConversao(svgSteps,cnt0,cnt1){
       const g=24, x1=cx-a-g, x2=cx-b-g, r=(H-4)/2;
       out+=`<path d="M${r},${y} L${x1},${y} L${(x1+(x2-x1)*(H-4)/H).toFixed(1)},${yb-4} L${r},${yb-4} A${r},${r} 0 0 1 ${r},${y} Z" fill="${e.fill}"/>`;
       const col=(x,l,v,sub)=>T(x,y+22,l,12,{c,o:.8})+T(x,y+49,v,23,{c,w:700,f:"Sora"})+(sub?T(x,y+69,sub,11.5,{c,o:.85}):"");
-      out+=col(85,"Compras",e.count,"")
-        +col(232,"Conversão",e.taxa,e.front?"base do funil":e.baseTxt)
-        +col(382,"Meta",e.meta,e.metaSub)
-        +col(505,"Faturamento",fBRLShort(e.fat),e.count?"ticket "+fBRL(e.fat/e.count):"");
+      out+=col(80,"Compras",e.count,"")
+        +col(205,e.kpiL,e.kpi,e.metaTxt)
+        +col(345,"Faturamento",fBRLShort(e.fat),e.ticketTxt)
+        +col(490,"Meta de faturamento",e.fatMeta>0?fBRLShort(e.fatMeta):"—",e.difTxt);
     }
   }
   // boca do funil
@@ -4023,9 +4035,10 @@ function svgFunilConversao(svgSteps,cnt0,cnt1){
     if(mob){
       const d=i===0?4:0;
       out+=T(cx,y+15+d,e.step+" · "+(e.id===DOWNSELL.id?"Acompañamiento":e.short),11,{c,w:700})
-        +T(cx,y+36+d,e.front?`${e.count} compras`:e.taxa,18,{c,w:700,f:"Sora"})
-        +T(cx,y+52+d,e.front?fBRLShort(e.fat):`${e.count} compras · ${fBRLShort(e.fat)}`,11,{c})
-        +(e.front?"":T(cx,y+67,`meta ${e.meta} ${e.baseTxt}`,9.5,{c,o:.85}));
+        +T(cx,y+34+d,e.front?`${e.count} compras`:e.kpi,18,{c,w:700,f:"Sora"})
+        +T(cx,y+48+d,e.front?`custo por venda ${e.kpi} · ${e.metaTxt}`:`${e.count} compras · ${e.metaTxt}`,10,{c,o:.9})
+        +T(cx,y+61+d,`${fBRLShort(e.fat)} de ${fBRLShort(e.fatMeta)}`,11,{c,w:700})
+        +T(cx,y+74+d,e.difTxt,10.5,{c});
     } else {
       out+=T(cx,y+30,e.step,12,{c,o:.8})+T(cx,y+50,e.label,i===0?19:15,{c,w:700,f:"Sora"});
     }
@@ -4365,7 +4378,7 @@ function renderFunil(){
     svgSteps.push({...s0,count:cnt0,fat:fat[s0.id]||0,w:SW,pct:"100%"});
     if(s1) svgSteps.push({...s1,count:cnt1,fat:fat[s1.id]||0,w:Math.max(SW*(pct1/100),40),pct:`${pct1.toFixed(1)}% dos compradores ${s0.label}`});
     if(s2) svgSteps.push({...s2,count:cnt2,fat:fat[s2.id]||0,w:Math.max(SW*(pct2/100),30),pct:`${pct2.toFixed(1)}% dos compradores ${s0.label}`});
-    funilSvg=svgFunilConversao(svgSteps,cnt0,cnt1);
+    funilSvg=svgFunilConversao(svgSteps,cnt0,cnt1,totalSpend);
   }
 
   // Analytics
