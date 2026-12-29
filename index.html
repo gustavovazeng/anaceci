@@ -656,7 +656,9 @@ const META_TAKE_RATE_ASC1 = 15;
 // quem recusou o upsell 1 (compradores do B Ready − compradores do upsell).
 // Quando for lançado, falta ligar a contagem das vendas (hoje count/fat são 0 fixos).
 const META_CONV = {asc1:META_TAKE_RATE_ASC1, down1:7.5, asc2:1.4};
-const DOWNSELL = {id:"down1", label:"Acompañamiento B-ready", short:"Downsell", step:"Downsell", fill:"#5b21b6", text:"#ede9fe", count:0, fat:0, ticketPrev:31.5};   // ticketPrev: preço previsto, usado na meta de faturamento enquanto não há venda
+// Preço de referência quando a etapa não teve venda no período (senão a meta de faturamento dela zeraria).
+const TICKET_REF = {front:37.15, asc1:63, down1:31.5, asc2:148};
+const DOWNSELL = {id:"down1", label:"Acompañamiento B-ready", short:"Downsell", step:"Downsell", fill:"#5b21b6", text:"#ede9fe", count:0, fat:0};
 const shortLbl = p => (p&&(p.short||(p.label||"").split(" ")[0]))||"";   // nome curto nos cards/colunas
 
 // ── Regras das vendas Whop ────────────────────────────────────────────────
@@ -2274,7 +2276,7 @@ function periodBar(start,end,active){
 }
 
 function kpiCard(lbl,val,sub,color,small=false,meta=null,higherIsBetter=null){
-  const bord=(meta!==null&&higherIsBetter!==null)?statusBorder(parseFloat(String(val).replace(/[^\d.,-]/g,"")||"0"),meta,higherIsBetter):"var(--border)";
+  const bord=(meta!==null&&higherIsBetter!==null)?statusBorder(parseFloat(String(val).replace(/[^\d.-]/g,"")||"0"),meta,higherIsBetter):"var(--border)";
   return `<div class="kc" style="border-color:${bord}">
     <div class="kc-lbl">${lbl}</div>
     <div class="kc-val${small?" kc-val-sm":""}" style="color:${color||"var(--text-strong)"}">${val}</div>
@@ -2500,6 +2502,8 @@ function renderPrincipal(){
   const pfat=_fdP?(_fdP.totalFat||0):0;
   const proas=_fdP?(_fdP.roas||0):0;
   const plucro=_fdP?(_fdP.lucro||0):0;
+  const mfP=(!isFeo&&_fdP)?metasFunil(_fdP):null;
+  const cardFat=(lbl,v,sub,m)=>m>0?kpiCard(lbl,fBRL(v),sub+" · meta "+fBRLShort(m),statusColor(v,m,true),false,m,true):kpiCard(lbl,fBRL(v),sub,"var(--text-strong)");
   const proasC=isFeo?"var(--text-strong)":statusColor(proas,META_ROAS_FUNIL,true);
   const plucroC=plucro>=0?"var(--green)":"var(--red)";
 
@@ -2516,11 +2520,11 @@ function renderPrincipal(){
     <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:13px;margin-bottom:16px">
       ${kpiCard("Investimento",fBRL(tot.spend),`${tot.vendas} vendas · ${daily.length} dias`,"var(--text-strong)")}
       ${kpiCard("ROAS do front",tot.roas.toFixed(2)+"x",roasSub,roasC,false,isFeo?null:META_ROAS,!isFeo)}
-      ${kpiCard("Faturamento",fBRL(tot.faturamento),FUNIL_PRODUTOS[0].label,"var(--text-strong)")}
+      ${cardFat("Faturamento",tot.faturamento,FUNIL_PRODUTOS[0].label,mfP?mfP.por[FRONT_ID].fatMeta:0)}
       ${kpiCard("Custo por Venda",fBRL(tot.cpv),cpvSub,cpvC,false,isFeo?(_feoCpvM!==null?tot.cpv:null):META_CPV,false)}
     </div>
     <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:13px;margin-bottom:16px">
-      ${kpiCard("Faturamento do funil",fBRL(pfat),FUNIL_ATIVO.map(p=>p.label).join(" + "),"var(--text-strong)")}
+      ${cardFat("Faturamento do funil",pfat,FUNIL_ATIVO.map(p=>mfP?p.short:p.label).join(" + "),mfP?mfP.fatMeta:0)}
       ${kpiCard("ROAS do funil",proas.toFixed(2)+"x","meta "+(isFeo?META_ROAS:META_ROAS_FUNIL).toFixed(2)+"x",proasC,false,isFeo?null:META_ROAS_FUNIL,isFeo?null:true)}
       ${kpiCard("Lucro bruto do funil",fBRL(plucro),"fat. – invest. – taxas",plucroC)}
     </div>
@@ -3980,21 +3984,23 @@ function deduplicateFunilRows(rows){
   return Array.from(groups.values());
 }
 
-// Desenho do funil de conversão: faixas com os números à esquerda e o funil à direita.
-// No celular os números vão dentro do próprio funil.
-// Meta de faturamento = vendas que teria com a meta batida × ticket médio real da etapa:
+// Meta de faturamento = vendas que teria com a meta batida × ticket médio real da etapa (sem venda no período: TICKET_REF):
 //   front → investimento ÷ META_CPV · upsell e Germinar → compradores do front × meta
 //   downsell → quem recusou o upsell × meta × preço previsto
-function svgFunilConversao(svgSteps,cnt0,cnt1,gasto){
+// Conta única das metas do funil: o desenho e os cartões usam esta mesma função.
+function metasFunil(fd){
+  const {counts,fat,totalSpend:gasto}=fd, _st=getFunilSteps("bready");
+  const cnt0=counts[_st[0].id]||0, cnt1=counts.asc1||0;
   const etapas=[];
-  svgSteps.forEach(s=>{
+  getFunilSteps("bready").forEach(p=>{
+    const s={...p,count:counts[p.id]||0,fat:fat[p.id]||0};
     etapas.push({...s,base:cnt0});
     if(s.id==="asc1") etapas.push({...DOWNSELL,base:Math.max(cnt0-cnt1,0)});
   });
   const pc=v=>v.toFixed(1).replace(".",",")+"%";
   etapas.forEach((e,i)=>{
     e.front=i===0;
-    const meta=META_CONV[e.id]||0, ticket=e.count>0?e.fat/e.count:(e.ticketPrev||0);
+    const meta=META_CONV[e.id]||0, ticket=e.count>0?e.fat/e.count:(TICKET_REF[e.id]||0);
     e.ticketTxt=ticket>0?(e.count>0?"ticket ":"previsto ")+fBRL(ticket):"";
     if(e.front){
       e.kpiL="Custo por venda"; e.kpi=e.count>0?fBRL(gasto/e.count):"—";
@@ -4008,6 +4014,14 @@ function svgFunilConversao(svgSteps,cnt0,cnt1,gasto){
     const dif=e.fat-e.fatMeta;
     e.difTxt=!(e.fatMeta>0)?"":dif<0?"▼ faltou "+fBRLShort(-dif):"▲ passou "+fBRLShort(dif);
   });
+  const por={}; etapas.forEach(e=>{por[e.id]=e;});
+  return {etapas,por,gasto,fat:etapas.reduce((t,e)=>t+e.fat,0),fatMeta:etapas.reduce((t,e)=>t+e.fatMeta,0)};
+}
+
+// Desenho do funil de conversão: faixas com os números à esquerda e o funil à direita.
+// No celular os números vão dentro do próprio funil.
+function svgFunilConversao(mf){
+  const {etapas,gasto,fat:tF,fatMeta:tM}=mf;
   const mob=window.innerWidth<=768, n=etapas.length;
   const W=mob?360:1000, H=mob?102:88, EY=mob?22:30, y0=EY+2;
   const cx=mob?180:795, wT=mob?178:200, wB=mob?108:92, arc=mob?12:16;
@@ -4044,7 +4058,7 @@ function svgFunilConversao(svgSteps,cnt0,cnt1,gasto){
     }
   });
   // Total do funil: soma das etapas; ROAS = faturamento total ÷ investimento (igual ao cartão "ROAS funil")
-  const tF=etapas.reduce((t,e)=>t+e.fat,0), tM=etapas.reduce((t,e)=>t+e.fatMeta,0), tR=gasto>0?tF/gasto:0;
+  const tR=gasto>0?tF/gasto:0;
   const dF=tF-tM, dR=tR-META_ROAS_FUNIL, c="#f1f5fb";
   const difF=!(tM>0)?"":dF<0?"▼ faltou "+fBRLShort(-dF):"▲ passou "+fBRLShort(dF);
   const difR=!(gasto>0)?"":dR<0?"▼ faltou "+(-dR).toFixed(2):"▲ passou "+dR.toFixed(2);
@@ -4309,6 +4323,7 @@ function renderFunil(){
   const {counts,fat,manualCount,totalFat,totalSpend,roas,ltv,lucro,taxaAscensao,taxaMapa,statusCounts,statusVals}=fd;
 
   const steps=getFunilSteps(funil);
+  const mf=isFeoFunil?null:metasFunil(fd);
   const [s0,s1,s2,s3,s4,s5]=steps;
   const cnt0=counts[s0.id]||0;
   const cnt1=s1?counts[s1.id]||0:0;
@@ -4393,7 +4408,7 @@ function renderFunil(){
     svgSteps.push({...s0,count:cnt0,fat:fat[s0.id]||0,w:SW,pct:"100%"});
     if(s1) svgSteps.push({...s1,count:cnt1,fat:fat[s1.id]||0,w:Math.max(SW*(pct1/100),40),pct:`${pct1.toFixed(1)}% dos compradores ${s0.label}`});
     if(s2) svgSteps.push({...s2,count:cnt2,fat:fat[s2.id]||0,w:Math.max(SW*(pct2/100),30),pct:`${pct2.toFixed(1)}% dos compradores ${s0.label}`});
-    funilSvg=svgFunilConversao(svgSteps,cnt0,cnt1,totalSpend);
+    funilSvg=svgFunilConversao(mf);
   }
 
   // Analytics
@@ -4506,8 +4521,8 @@ function renderFunil(){
             const tr2=n0>0?(n2/n0*100):0;   // asc2 sobre o front
             const bw=Math.round((n0/maxPrimary)*72);
             const [y2,mo]=m.split("-");
-            const tr1C=tr1>=30?"var(--green)":tr1>=15?"var(--amber)":"var(--muted)";
-            const tr2C=tr2>=30?"var(--green)":tr2>=15?"var(--amber)":"var(--muted)";
+            const tr1C=s1?statusColor(tr1,META_CONV[s1.id],true):"";
+            const tr2C=s2?statusColor(tr2,META_CONV[s2.id],true):"";
             const invest=mesSpend[m]||0;
             const cpv=n0>0?invest/n0:0;
             const fat=d.fat||0;
@@ -4568,6 +4583,8 @@ function renderFunil(){
   const ticketCards=svgSteps.map(s=>`<div class="kc"><div class="kc-lbl">Ticket ${shortLbl(s)}</div><div class="kc-val kc-val-sm">${fBRL(s.count>0?(fat[s.id]||0)/s.count:0)}</div></div>`).join("");
 
   const gridCols=2+steps.length;
+  // Take rate com a meta da etapa embaixo (mesmas metas do funil: META_CONV)
+  const cardTaxa=(s,tx,q)=>{const m=META_CONV[s.id];return kpiCard("Take rate "+shortLbl(s),tx.toFixed(1)+"%",`${q} de ${cnt0} compraram · meta ${String(m).replace(".",",")}%`,statusColor(tx,m,true),true,m,true);};
 
   // Daily take rate data (only for Reto funil)
   var _trDays=[],_trPoints=[];
@@ -4622,8 +4639,8 @@ function renderFunil(){
 
     <div class="g4" style="margin-bottom:14px">
       <div class="kc"><div class="kc-lbl">Investimento</div><div class="kc-val kc-val-sm">${fBRL(totalSpend)}</div><div class="kc-sub">Meta Ads</div></div>
-      <div class="kc"><div class="kc-lbl">Faturamento total</div><div class="kc-val kc-val-sm">${fBRL(totalFat)}</div><div class="kc-sub">${steps.map(s=>shortLbl(s)).join(" + ")}</div></div>
-      <div class="kc"><div class="kc-lbl">ROAS funil</div><div class="kc-val kc-val-sm" style="color:${roasC}">${roas.toFixed(2)}x</div></div>
+      ${mf&&mf.fatMeta>0?kpiCard("Faturamento total",fBRL(totalFat),steps.map(s=>shortLbl(s)).join(" + ")+" · meta "+fBRLShort(mf.fatMeta),statusColor(totalFat,mf.fatMeta,true),true,mf.fatMeta,true):`<div class="kc"><div class="kc-lbl">Faturamento total</div><div class="kc-val kc-val-sm">${fBRL(totalFat)}</div><div class="kc-sub">${steps.map(s=>shortLbl(s)).join(" + ")}</div></div>`}
+      ${isFeoFunil?`<div class="kc"><div class="kc-lbl">ROAS funil</div><div class="kc-val kc-val-sm" style="color:${roasC}">${roas.toFixed(2)}x</div></div>`:kpiCard("ROAS funil",roas.toFixed(2)+"x","meta "+META_ROAS_FUNIL.toFixed(2)+"x",roasC,true,META_ROAS_FUNIL,true)}
       <div class="kc"><div class="kc-lbl">Lucro bruto</div><div class="kc-val kc-val-sm" style="color:${lucroC}">${fBRL(lucro)}</div></div>
     </div>
     <div style="display:grid;grid-template-columns:repeat(${gridCols},1fr);gap:10px;margin-bottom:20px">
@@ -4635,8 +4652,8 @@ function renderFunil(){
             return `<div class="kc"><div class="kc-lbl">Take rate ${shortLbl(s)}</div><div class="kc-val kc-val-sm" style="color:${upsellColors[i%upsellColors.length]}">${pct.toFixed(1)}%</div><div class="kc-sub">${cnt} de ${cnt0} compraram</div></div>`;
           }).join("")
         : [
-            s1?`<div class="kc"><div class="kc-lbl">Take rate ${shortLbl(s1)}</div><div class="kc-val kc-val-sm">${taxaAscensao.toFixed(1)}%</div><div class="kc-sub">${cnt1} de ${cnt0} compraram</div></div>`:"",
-            s2?`<div class="kc"><div class="kc-lbl">Take rate ${shortLbl(s2)}</div><div class="kc-val kc-val-sm" style="color:#34d399">${(taxaMapa||0).toFixed(1)}%</div><div class="kc-sub">${cnt2} de ${cnt0} compraram</div></div>`:"",
+            s1?cardTaxa(s1,taxaAscensao,cnt1):"",
+            s2?cardTaxa(s2,(taxaMapa||0),cnt2):"",
           ].join("")
       }
       ${ticketCards}
