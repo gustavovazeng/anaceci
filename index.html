@@ -4043,7 +4043,22 @@ function svgFunilConversao(svgSteps,cnt0,cnt1,gasto){
       out+=T(cx,y+30,e.step,12,{c,o:.8})+T(cx,y+50,e.label,i===0?19:15,{c,w:700,f:"Sora"});
     }
   });
-  return `<svg id="svg-funil-conv" viewBox="0 0 ${W} ${y0+n*H+arc+2}" style="width:100%;max-width:${mob?420:W}px;display:block;margin:0 auto">${out}</svg>`;
+  // Total do funil: soma das etapas; ROAS = faturamento total ÷ investimento (igual ao cartão "ROAS funil")
+  const tF=etapas.reduce((t,e)=>t+e.fat,0), tM=etapas.reduce((t,e)=>t+e.fatMeta,0), tR=gasto>0?tF/gasto:0;
+  const dF=tF-tM, dR=tR-META_ROAS_FUNIL, c="#f1f5fb";
+  const difF=!(tM>0)?"":dF<0?"▼ faltou "+fBRLShort(-dF):"▲ passou "+fBRLShort(dF);
+  const difR=!(gasto>0)?"":dR<0?"▼ faltou "+(-dR).toFixed(2):"▲ passou "+dR.toFixed(2);
+  const yT=y0+n*H+arc+(mob?14:12), hT=mob?136:H-4;
+  const cel=(x,y,l,v,sub)=>T(x,y+22,l,mob?11:12,{c,o:.8})+T(x,y+(mob?44:49),v,mob?18:23,{c,w:700,f:"Sora"})+(sub?T(x,y+(mob?59:69),sub,mob?10.5:11.5,{c,o:.85}):"");
+  out+=`<rect x="${mob?2:0}" y="${yT}" width="${mob?356:cx+wT}" height="${hT}" rx="${mob?14:hT/2}" fill="#334155"/>`;
+  const q=mob?[[92,yT+10],[268,yT+10],[92,yT+70],[268,yT+70]]:[[345,yT],[490,yT],[690,yT],[850,yT]];
+  if(mob) out+=T(cx,yT+16,"Total do funil",11,{c,w:700});
+  else out+=T(142,yT+hT/2+6,"Total do funil",19,{c,w:700,f:"Sora"});
+  out+=cel(...q[0],"Faturamento",fBRLShort(tF),"")
+    +cel(...q[1],"Meta de faturamento",tM>0?fBRLShort(tM):"—",difF)
+    +cel(...q[2],"ROAS do funil",gasto>0?tR.toFixed(2)+"x":"—","")
+    +cel(...q[3],"Meta de ROAS",META_ROAS_FUNIL.toFixed(2)+"x",difR);
+  return `<svg id="svg-funil-conv" viewBox="0 0 ${W} ${yT+hT+2}" style="width:100%;max-width:${mob?420:W}px;display:block;margin:0 auto">${out}</svg>`;
 }
 
 function buildFunilData(rows, start, end, funil){
