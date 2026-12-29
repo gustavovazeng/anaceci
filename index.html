@@ -655,7 +655,7 @@ const META_TAKE_RATE_ASC1 = 15;
 // O downsell ainda não existe: aparece zerado só no desenho do funil. A taxa dele é sobre
 // quem recusou o upsell 1 (compradores do B Ready − compradores do upsell).
 // Quando for lançado, falta ligar a contagem das vendas (hoje count/fat são 0 fixos).
-const META_CONV = {asc1:META_TAKE_RATE_ASC1, down1:7.5, asc2:1.4};
+const META_CONV = {asc1:META_TAKE_RATE_ASC1, down1:7.5, asc2:7};
 // Preço de referência quando a etapa não teve venda no período (senão a meta de faturamento dela zeraria).
 const TICKET_REF = {front:37.15, asc1:63, down1:31.5, asc2:148};
 const DOWNSELL = {id:"down1", label:"Acompañamiento B-ready", short:"Downsell", step:"Downsell", fill:"#5b21b6", text:"#ede9fe", count:0, fat:0};
