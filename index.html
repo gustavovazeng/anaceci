@@ -2992,28 +2992,26 @@ function renderVSL(){
     ${td(pc(r.playRate))}
     ${td(_vslRetCel(r,"1"))}
     ${td(_vslRetCel(r,"p"))}
-    ${td(r.up>0?n(r.clicks):"—")}
-    ${td(n(r.vF),"var(--text-strong)",700)}
-    ${td(r.conv===null?"—":r.conv.toFixed(2)+"%",best&&best.pid===r.pid?"#34d399":"var(--text-strong)",700)}
     ${td(r.convCl===null?"—":r.convCl.toFixed(1)+"%","var(--text-strong)",700)}
     ${td(fBRL(r.fat))}
+    ${td(n(r.vF),"var(--text-strong)",700)}
+    ${td(r.conv===null?"—":r.conv.toFixed(2)+"%",best&&best.pid===r.pid?"#34d399":"var(--text-strong)",700)}
     ${roasCell(r.roasF)}
     ${roasCell(r.roasT,META_ROAS_FUNIL)}
   </tr>`;};
   const semRow=sem&&(sem.vF||sem.vA1||sem.vA2)?`<tr style="border-bottom:1px solid var(--border)">
     <td style="padding:8px 14px"><div style="display:flex;align-items:center;gap:12px">${_vslThumb("_sem")}<span style="color:var(--hint);font-style:italic;font-size:11px">Sem código (vídeo não identificado)</span></div></td>
     <td></td>${td("—","var(--hint)")}${td("—","var(--hint)")}${td("—","var(--hint)")}${td("—","var(--hint)")}${td("—","var(--hint)")}${td("—","var(--hint)")}${td("—","var(--hint)")}${td("—","var(--hint)")}
-    ${td(n(sem.vF))}${td("—","var(--hint)")}${td("—","var(--hint)")}
-    ${td(fBRL(sem.fat))}<td></td><td></td></tr>`:"";
+    ${td(fBRL(sem.fat))}${td(n(sem.vF))}${td("—","var(--hint)")}<td></td><td></td></tr>`:"";
   const rF=T.inv>0?T.fatF/T.inv:0, rT=T.inv>0?T.fat/T.inv:0;
   const totRow=`<tr style="background:var(--surf)">
     <td style="padding:10px 14px;color:var(--text-strong);font-weight:700;font-size:11px">Total</td><td></td>
     ${td("100%","var(--text-strong)",700)}${td("100%","var(--text-strong)",700)}
     ${td(fBRL(T.inv),"var(--text-strong)",700)}${td(n(T.up),"var(--text-strong)",700)}
-    ${td(pc(T.uv?T.up/T.uv*100:null))}${td(_vslRetCel(T,"1"))}${td(_vslRetCel(T,"p"))}${td(n(T.clicks),"var(--text-strong)",700)}
-    ${td(n(T.vF),"var(--text-strong)",700)}${td(T.up?(T.vF/T.up*100).toFixed(2)+"%":"—","var(--text-strong)",700)}
+    ${td(pc(T.uv?T.up/T.uv*100:null))}${td(_vslRetCel(T,"1"))}${td(_vslRetCel(T,"p"))}
     ${td(T.clicks?(T.vF/T.clicks*100).toFixed(1)+"%":"—","var(--text-strong)",700)}
-    ${td(fBRL(T.fat),"var(--text-strong)",700)}${roasCell(rF)}${roasCell(rT,META_ROAS_FUNIL)}</tr>`;
+    ${td(fBRL(T.fat),"var(--text-strong)",700)}
+    ${td(n(T.vF),"var(--text-strong)",700)}${td(T.up?(T.vF/T.up*100).toFixed(2)+"%":"—","var(--text-strong)",700)}${roasCell(rF)}${roasCell(rT,META_ROAS_FUNIL)}</tr>`;
   const UT=ups.reduce((t,r)=>{t.up+=r.up;return t;},{up:0});
   const vA1all=rows.reduce((s,r)=>s+r.vA1,0);
   const upsTbl=ups.length?`
@@ -3042,11 +3040,11 @@ function renderVSL(){
       <table style="width:100%;border-collapse:collapse;font-size:11px">
         <thead><tr>
           ${th("","Vídeo","left")}${th("","Status","center")}${th("shHoje","% Tráfego hoje")}${th("shPer","% Tráfego período")}
-          ${th("inv","Investimento")}${th("up","Plays únicos")}${th("playRate","Play rate")}${th("ret1","Retenção 1º min")}${th("retP","Retenção até o pitch")}${th("clicks","Cliques no botão")}
-          ${th("vF","Vendas")}${th("conv","Conversão")}${th("convCl","Conv. sobre cliques")}
-          ${th("fat","Faturamento")}${th("roasF","ROAS do front")}${th("roasT","ROAS total")}
+          ${th("inv","Investimento")}${th("up","Plays únicos")}${th("playRate","Play rate")}${th("ret1","Retenção 1º min")}${th("retP","Retenção até o pitch")}
+          ${th("convCl","Conv. sobre cliques")}
+          ${th("fat","Faturamento")}${th("vF","Vendas")}${th("conv","Conversão")}${th("roasF","ROAS do front")}${th("roasT","ROAS total")}
         </tr></thead>
-        <tbody>${vsl.map(linha).join("")||`<tr><td colspan="16" style="padding:24px;text-align:center;color:var(--hint);font-size:12px">Sem dados no período</td></tr>`}${semRow}${totRow}</tbody>
+        <tbody>${vsl.map(linha).join("")||`<tr><td colspan="15" style="padding:24px;text-align:center;color:var(--hint);font-size:12px">Sem dados no período</td></tr>`}${semRow}${totRow}</tbody>
       </table>
       </div>
     </div>
